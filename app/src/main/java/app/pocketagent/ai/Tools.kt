@@ -105,6 +105,9 @@ class Tools(
             put("from", prop("string", "The path it has now, relative to the workspace."))
             put("to", prop("string", "The path it should have."))
         }),
+        ToolSpec(WEB_SEARCH, "Search the web for current or checkable information and return titles, links and short snippets. Use it when the answer depends on recent facts, dates, prices, news or documentation; pair with fetch_page to read a specific result in full.", Risk.READ, listOf("query"), buildJsonObject {
+            put("query", prop("string", "What to search for."))
+        }),
         ToolSpec(FETCH, "Open a public web page and return its text. Use it when the person gives a link or asks about something on a specific page. It reads; it cannot log in, click or send forms.", Risk.WRITE, listOf("url"), buildJsonObject {
             put("url", prop("string", "The address of the page, starting with https://"))
         }),
@@ -136,10 +139,11 @@ class Tools(
      *   and videos. Files, memory and the task list belong to Work.
      */
     /** @param pages offer the app's own page reader: for services that have no web tools of their own */
-    fun definitions(eager: Boolean, mediaOnly: Boolean = false, sandbox: Boolean = false, focus: ToolFocus? = null, pages: Boolean = false): JsonArray = buildJsonArray {
+    /** @param web offer the app's own web search: for services that have no server-side web search */
+    fun definitions(eager: Boolean, mediaOnly: Boolean = false, sandbox: Boolean = false, focus: ToolFocus? = null, pages: Boolean = false, web: Boolean = false): JsonArray = buildJsonArray {
         // A plain chat has no task list, memory or editing, but it can still look into the workspace and save a file there when asked to.
-        val own = (if (mediaOnly) specs.filter { it.name in CHAT_FILE_TOOLS || it.name == FETCH } else specs)
-            .filter { (it.name != FETCH || (pages && !Net.offline)) && !switchedOff(it.name) }
+        val own = (if (mediaOnly) specs.filter { it.name in CHAT_FILE_TOOLS || it.name == FETCH || it.name == WEB_SEARCH } else specs)
+            .filter { (it.name != FETCH || (pages && !Net.offline)) && (it.name != WEB_SEARCH || (web && !Net.offline)) && !switchedOff(it.name) }
         // In offline mode nothing that reaches the internet is offered: no accounts, no picture services, and only outside tools that are on this device or network.
         val accounts = if (Net.offline) emptyList() else integrations?.specs().orEmpty() + media?.specs().orEmpty().filter { !switchedOff(it.name) }
         val lent = ToolPicker.pick(outside.flatMap { it.specs() }, focus, { origin(it)?.first }, quiet = { mcp?.quiet(it) == true })
@@ -292,6 +296,7 @@ class Tools(
         "delete_file" -> workspace.delete(need(input, "path"))
         "search_files" -> workspace.search(need(input, "query"), input.str("path").orEmpty())
         "move_file" -> workspace.rename(need(input, "from"), need(input, "to"))
+        WEB_SEARCH -> WebPage.search(need(input, "query"))
         FETCH -> WebPage.read(need(input, "url"))
         "update_tasks" -> {
             val tasks = input.arr("tasks") ?: throw ToolError("tasks must be a list.")
@@ -354,6 +359,8 @@ class Tools(
         const val MEMORY = "memory"
         /** The app's own reader of web pages, for services that have none. */
         const val FETCH = "fetch_page"
+        /** The app's own web search tool, for services without server-side search. */
+        const val WEB_SEARCH = "web_search"
 
         /** The app's own tools as the person sees them in Settings: a few groups, each with a switch. */
         class Group(val id: String, val name: String, val about: String, val tools: Set<String>)

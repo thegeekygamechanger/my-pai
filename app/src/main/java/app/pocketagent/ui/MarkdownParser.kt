@@ -115,8 +115,29 @@ object Markdown {
 
     private fun cells(row: String): List<String> = row.trim().removePrefix("|").removeSuffix("|").split('|').map { it.trim() }
 
+    private val LATEX = mapOf(
+        "\\leftrightarrow" to "↔", "\\Leftrightarrow" to "⇔", "\\rightarrow" to "→", "\\Rightarrow" to "⇒",
+        "\\leftarrow" to "←", "\\Leftarrow" to "⇐", "\\implies" to "⇒", "\\iff" to "⇔", "\\to" to "→",
+        "\\uparrow" to "↑", "\\downarrow" to "↓", "\\times" to "×", "\\div" to "÷", "\\pm" to "±",
+        "\\leq" to "≤", "\\le" to "≤", "\\geq" to "≥", "\\ge" to "≥", "\\neq" to "≠", "\\ne" to "≠",
+        "\\approx" to "≈", "\\equiv" to "≡", "\\cdot" to "·", "\\cdots" to "…", "\\ldots" to "…", "\\dots" to "…",
+        "\\notin" to "∉", "\\in" to "∈", "\\subseteq" to "⊆", "\\subset" to "⊂", "\\cup" to "∪", "\\cap" to "∩",
+        "\\infty" to "∞", "\\forall" to "∀", "\\exists" to "∃", "\\alpha" to "α", "\\beta" to "β",
+        "\\gamma" to "γ", "\\delta" to "δ", "\\epsilon" to "ε", "\\theta" to "θ", "\\lambda" to "λ",
+        "\\mu" to "μ", "\\pi" to "π", "\\sigma" to "σ", "\\omega" to "ω", "\\Delta" to "Δ", "\\Sigma" to "Σ", "\\Omega" to "Ω",
+    )
+    private val LATEX_CMD = Regex("""\\([a-zA-Z]+)(?![a-zA-Z])""")
+    private val INLINE_MATH = Regex("""(?<!\\)\$(?!\s)([^$\n]+?)(?<!\s)\$""")
+
+    /** Replaces simple inline LaTeX like `$\rightarrow$` with clean Unicode symbols. */
+    fun cleanMath(s: String): String = INLINE_MATH.replace(s) { m ->
+        val inner = m.groupValues[1]
+        if (!inner.contains('\\')) m.value
+        else LATEX_CMD.replace(inner) { cmd -> LATEX["\\" + cmd.groupValues[1]] ?: cmd.value }.trim()
+    }
+
     /** The reply as plain text, for the chat list preview and notifications. */
-    fun plain(text: String): String = text
+    fun plain(text: String): String = cleanMath(text)
         .replace(Regex("```[\\s\\S]*?```"), " [code] ")
         .replace(Regex("(?m)^\\s*([-+*]|\\d+[.)])\\s+"), "")
         .replace(Regex("[*_`#>]+"), "")
@@ -163,6 +184,13 @@ object Inline {
         while (i < n) {
             val c = s[i]
             when {
+                c == '$' && i + 1 < n && !s[i + 1].isWhitespace() -> {
+                    val end = s.indexOf('$', i + 1)
+                    if (end > i + 1 && !s[end - 1].isWhitespace() && s.substring(i + 1, end).let { !it.contains('\n') && it.contains('\\') }) {
+                        plain.append(Markdown.cleanMath(s.substring(i, end + 1)))
+                        i = end + 1
+                    } else { plain.append(c); i++ }
+                }
                 c == '\\' && i + 1 < n && s[i + 1] in "\\`*_{}[]()#+-.!~|>" -> { plain.append(s[i + 1]); i += 2 }
                 c == '`' -> {
                     val ticks = s.substring(i).takeWhile { it == '`' }.length

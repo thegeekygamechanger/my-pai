@@ -36,8 +36,8 @@ object OpenAiCompat {
     /** The phone's tools as "function" tools. The memory tool, which Claude knows natively, is spelled out here. */
     fun tools(cfg: RunConfig, clientTools: Tools?, focus: ToolFocus? = null): JsonArray = buildJsonArray {
         if (clientTools == null) return@buildJsonArray
-        // These services have no web tools of their own, so the app's own page reader is offered.
-        for (t in clientTools.definitions(eager = false, mediaOnly = !cfg.agent, focus = focus, pages = true)) {
+        // Non-Claude services use the app's own web search and page reader when Web search is on.
+        for (t in clientTools.definitions(eager = false, mediaOnly = !cfg.agent, focus = focus, pages = cfg.web, web = cfg.web)) {
             val o = t as JsonObject
             add(buildJsonObject {
                 put("type", "function")
@@ -147,9 +147,12 @@ class OpenAiAssembler : LiveReply {
     override var id = ""; private set
     override var model = ""; private set
     var finished = false; private set
+    var looped = false; private set
     private var finish: String? = null
+    private var checkAt = 300
     private val text = StringBuilder()
     private val reasoning = StringBuilder()
+    private val rawContent = StringBuilder()
     private val calls = sortedMapOf<Int, Call>()
     private var promptTokens = 0L
     private var outTokens = 0L
@@ -168,7 +171,14 @@ class OpenAiAssembler : LiveReply {
         val choice = chunk.arr("choices")?.firstOrNull()?.asObj() ?: return
         choice.str("finish_reason")?.let { finish = it }
         val delta = choice.obj("delta") ?: return
-        delta.str("content")?.let { text.append(it) }
+        delta.str("content")?.let {
+            rawContent.append(it)
+            splitThoughts(closedOnly = true)
+            if (!looped && text.length >= checkAt) {
+                checkAt = text.length + 120
+                trimRepetitionLoop()
+            }
+        }
         (delta.str("reasoning_content") ?: delta.str("reasoning"))?.let { reasoning.append(it) }
         delta.arr("tool_calls")?.forEach { el ->
             val c = el.asObj() ?: return@forEach
@@ -181,11 +191,86 @@ class OpenAiAssembler : LiveReply {
         }
     }
 
-    @Synchronized fun done() { finished = true }
+    /**
+     * Separates inline <thought>...</thought> or <think>...</think> blocks emitted inside content
+     * into [reasoning] so models like Gemma/DeepSeek show a collapsible "Thought process" card instead
+     * of leaking raw tags into the reply.
+     */
+    private var inlineReasoning = ""
+
+    private fun splitThoughts(closedOnly: Boolean) {
+        val src = rawContent.toString()
+        val thoughts = StringBuilder()
+        var rest = src
+        val closed = Regex("(?is)<(thought|think)>(.*?)</\\1>")
+        rest = closed.replace(rest) { m ->
+            val t = m.groupValues[2].trim()
+            if (t.isNotEmpty()) { if (thoughts.isNotEmpty()) thoughts.append("\n\n"); thoughts.append(t) }
+            ""
+        }
+        val openMatch = Regex("(?is)<(thought|think)>").find(rest)
+        if (openMatch != null) {
+            val before = rest.substring(0, openMatch.range.first)
+            val after = rest.substring(openMatch.range.last + 1)
+            if (!closedOnly) {
+                // Model forgot </thought>: treat only the first paragraph as thinking when more paragraphs follow.
+                val split = after.indexOf("\n\n")
+                if (split >= 0 && after.substring(split + 2).isNotBlank()) {
+                    val t = after.substring(0, split).trim()
+                    if (t.isNotEmpty()) { if (thoughts.isNotEmpty()) thoughts.append("\n\n"); thoughts.append(t) }
+                    rest = before + after.substring(split + 2)
+                } else {
+                    rest = before + after
+                }
+            } else {
+                val t = after.trim()
+                if (t.isNotEmpty()) { if (thoughts.isNotEmpty()) thoughts.append("\n\n"); thoughts.append(t) }
+                rest = before
+            }
+        }
+        inlineReasoning = thoughts.toString()
+        text.setLength(0)
+        text.append(rest.trimStart('\n', ' '))
+    }
+
+    private fun allReasoning(): String = listOf(reasoning.toString().trim(), inlineReasoning.trim()).filter { it.isNotEmpty() }.joinToString("\n\n")
+
+    /** Detects degenerate tail loops like "(The end). (The end). ..." and trims them to one copy. */
+    private fun trimRepetitionLoop() {
+        val len = text.length
+        val windowStart = (len - 900).coerceAtLeast(0)
+        val tail = text.substring(windowStart, len)
+        // Check unit lengths from 3 to 90 chars repeating >= 10 times consecutively at the tail.
+        val maxUnit = minOf(90, tail.length / 10)
+        for (u in 3..maxUnit) {
+            val pat = tail.substring(tail.length - u)
+            if (pat.isBlank()) continue
+            var count = 1
+            var pos = tail.length - u * 2
+            while (pos >= 0 && tail.regionMatches(pos, pat, 0, u)) {
+                count++
+                pos -= u
+            }
+            if (count >= 10) {
+                val keepEnd = windowStart + pos + u * 2
+                text.setLength(keepEnd.coerceAtLeast(0))
+                looped = true
+                finished = true
+                finish = finish ?: "stop"
+                return
+            }
+        }
+    }
+
+    @Synchronized fun done() {
+        if (!looped) splitThoughts(closedOnly = false)
+        finished = true
+    }
 
     @Synchronized
     override fun live(): List<LiveBlock> = buildList {
-        if (reasoning.isNotBlank()) add(LiveBlock("thinking", text = reasoning.toString(), done = text.isNotEmpty() || calls.isNotEmpty() || finished))
+        val think = allReasoning()
+        if (think.isNotBlank()) add(LiveBlock("thinking", text = think, done = text.isNotEmpty() || calls.isNotEmpty() || finished))
         if (text.isNotEmpty()) add(LiveBlock("text", text = text.toString(), done = calls.isNotEmpty() || finished))
         calls.values.forEach { c ->
             val draft = if (finished) null else Draft.of(c.name, c.args)
@@ -198,9 +283,10 @@ class OpenAiAssembler : LiveReply {
     @Synchronized
     fun toMessage(): ApiMessage {
         val invalid = LinkedHashMap<String, String>()
+        val think = allReasoning()
         val content = buildJsonArray {
             // Kept for display only. It is a different block type from Claude's signed "thinking", and is never sent back.
-            if (reasoning.isNotBlank()) add(buildJsonObject { put("type", "reasoning"); put("thinking", reasoning.toString()) })
+            if (think.isNotBlank()) add(buildJsonObject { put("type", "reasoning"); put("thinking", think) })
             if (text.isNotEmpty()) add(buildJsonObject { put("type", "text"); put("text", text.toString()) })
             calls.values.forEachIndexed { i, c ->
                 val callId = c.id.ifEmpty { "call_${id.takeLast(8)}_$i" }
@@ -276,6 +362,7 @@ class OpenAiApi {
                     sawData = true
                     asm.accept(chunk)
                     onUpdate(asm)
+                    if (asm.looped) { call.cancel(); break }
                 }
                 if (!sawData) throw ApiException(ApiException.Kind.NETWORK, "The connection dropped before the reply started.")
                 // Not every service ends with [DONE]; a stream that closed after a finish reason is complete too.

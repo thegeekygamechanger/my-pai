@@ -303,7 +303,7 @@ fun SettingsScreen(onBack: () -> Unit, onDoc: (String) -> Unit = {}) {
                         }
                         Label("Effort", EFFORT_HELP[s.effort].orEmpty())
                         Segmented(ModelCaps.EFFORTS.map { it to (if (it == "medium") "Med" else EFFORT_LABELS[it] ?: it) }, s.effort, { v -> set { it.copy(effort = v) } }, Modifier.fillMaxWidth())
-                        SwitchRow("Web search", "Let new chats search the web (Claude models).", s.web) { v -> set { it.copy(web = v) } }
+                        SwitchRow("Web search", "Let new chats search the web.", s.web) { v -> set { it.copy(web = v) } }
                         Label("Longest reply", "The most a single reply can contain.")
                         Segmented(listOf(8_000 to "Short", 32_000 to "Normal", 64_000 to "Long", 128_000 to "Max"), s.maxOutput, { v -> set { it.copy(maxOutput = v) } }, Modifier.fillMaxWidth().padding(bottom = 6.dp))
                         if (g.keyFor("gemini") != null || g.keyFor("openai") != null || g.keyFor("pollinations") != null) {

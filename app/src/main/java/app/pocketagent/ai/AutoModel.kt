@@ -29,6 +29,7 @@ object AutoModel {
     private val NOT_FOR_AUTO = listOf(
         "embed", "whisper", "tts", "audio", "speech", "transcri", "image", "imagen", "banana", "dall", "veo", "omni", "sora", "video", "guard", "moderation",
         "realtime", "rerank", "search", "computer-use", "fable", "mythos", "preview", "instruct", "codex",
+        "gemma", "lyria", "robotics", "deep-research", "antigravity", "customtools",
     )
 
     fun isGreeting(text: String) = text.length < 40 && GREETING.matches(text.trim().lowercase())
@@ -94,9 +95,13 @@ object AutoModel {
             val family = when (want) { EASY -> listOf("haiku", "sonnet", "opus"); NORMAL -> listOf("sonnet", "opus", "haiku"); else -> listOf("opus", "sonnet", "haiku") }
             for (f in family) claude.filter { f in it.id }.sortedWith(newestFirst).firstOrNull()?.let { return it.id }
         }
-        // Elsewhere: the nearest kind the service has, keeping the order of its own list within a kind.
+        // Elsewhere: the nearest kind the service has. For Gemini, prefer "-latest" aliases and newer releases.
+        val ranked = if (usable.any { "gemini-" in it.id.lowercase() }) {
+            val gemini = usable.filter { "gemini-" in it.id.lowercase() }
+            gemini.sortedWith(compareBy<ModelInfo> { if (it.id.lowercase().endsWith("-latest")) 0 else 1 }.then(newestFirst))
+        } else usable
         val order = when (want) { EASY -> listOf(EASY, NORMAL, HARD); NORMAL -> listOf(NORMAL, HARD, EASY); else -> listOf(HARD, NORMAL, EASY) }
-        for (kind in order) usable.firstOrNull { tier(it.id) == kind }?.let { return it.id }
-        return usable.first().id
+        for (kind in order) ranked.firstOrNull { tier(it.id) == kind }?.let { return it.id }
+        return ranked.first().id
     }
 }

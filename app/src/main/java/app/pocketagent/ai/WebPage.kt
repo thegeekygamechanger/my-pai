@@ -49,6 +49,47 @@ object WebPage {
     private val TAG = Regex("<[^>]+>")
     private val TITLE = Regex("(?is)<title[^>]*>(.*?)</title>")
     private val ENTITIES = mapOf("&amp;" to "&", "&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&#39;" to "'", "&apos;" to "'", "&nbsp;" to " ", "&mdash;" to "-", "&ndash;" to "-", "&hellip;" to "...", "&rsquo;" to "'", "&lsquo;" to "'", "&ldquo;" to "\"", "&rdquo;" to "\"")
+    private val DDG_LINK = Regex("""(?is)<a[^>]+href="([^"]+)"[^>]+class=['"]result-link['"][^>]*>(.*?)</a>""")
+    private val DDG_SNIP = Regex("""(?is)<td[^>]+class=['"]result-snippet['"][^>]*>(.*?)</td>""")
+
+    /** Searches the web via DuckDuckGo Lite without requiring an API key. */
+    fun search(query: String, maxResults: Int = 6): String {
+        val q = query.trim()
+        if (q.isEmpty()) throw ToolError("Search query cannot be empty.")
+        val form = okhttp3.FormBody.Builder().add("q", q).build()
+        val req = Request.Builder()
+            .url("https://lite.duckduckgo.com/lite/")
+            .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
+            .header("Accept", "text/html")
+            .post(form)
+            .build()
+        val html = try {
+            http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw ToolError("Web search returned an error (${r.code}).")
+                val bytes = r.body!!.source().let { src -> src.request(MAX_BYTES); src.buffer.snapshot(minOf(src.buffer.size, MAX_BYTES).toInt()).toByteArray() }
+                String(bytes, Charsets.UTF_8)
+            }
+        } catch (e: ToolError) {
+            throw e
+        } catch (e: Exception) {
+            throw ToolError(if (e.message == Net.REFUSED) Net.REFUSED else "Web search failed (${e.message ?: e.javaClass.simpleName}).")
+        }
+        val links = DDG_LINK.findAll(html).toList()
+        val snips = DDG_SNIP.findAll(html).map { plain(TAG.replace(it.groupValues[1], " ")).replace(Regex("\\s+"), " ").trim() }.toList()
+        if (links.isEmpty()) return "No web results found for \"$q\"."
+        return buildString {
+            append("Web search results for \"").append(q).append("\":\n\n")
+            links.take(maxResults).forEachIndexed { i, m ->
+                val rawUrl = plain(m.groupValues[1])
+                val url = Regex("[?&]uddg=([^&]+)").find(rawUrl)?.groupValues?.get(1)?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(rawUrl) } ?: rawUrl
+                val title = plain(TAG.replace(m.groupValues[2], " ")).replace(Regex("\\s+"), " ").trim()
+                val snip = snips.getOrNull(i).orEmpty()
+                append(i + 1).append(". ").append(title).append('\n').append("   ").append(url).append('\n')
+                if (snip.isNotEmpty()) append("   ").append(snip).append('\n')
+                append('\n')
+            }
+        }.trim()
+    }
 
     /** The words of a page without its markup. Plain text and JSON pass through as they are. */
     fun text(raw: String, html: Boolean): String {

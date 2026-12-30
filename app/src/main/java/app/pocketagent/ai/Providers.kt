@@ -71,8 +71,9 @@ object Providers {
         else -> emptyList()
     }
 
-    /** Web search and the code sandbox run on Anthropic's side, so only Claude models have them. */
+    /** The code sandbox and fast mode run on Anthropic's side; web search works for all services. */
     fun serverTools(provider: Provider) = provider.kind == "anthropic"
+    fun webSearch(provider: Provider) = true
 }
 
 /** A reply while it is still arriving, whichever service it comes from. */

@@ -249,7 +249,7 @@ class RunManager(
             var cfg = RunConfig(
                 provider = provider, model = model, effort = chat.effort, maxTokens = minOf(s.maxOutput, cap), customInstructions = s.instructions(),
                 // A Claude model always has the code sandbox, in Chat as in Work: it is how documents are converted and charts and office files are made.
-                agent = chat.agent, web = chat.web && server, code = server, memory = chat.memory, fast = chat.fast && server,
+                agent = chat.agent, web = chat.web, code = server, memory = chat.memory, fast = chat.fast && server,
                 fallbacks = s.fallbacks, compaction = s.compaction,
             )
             // Reasoning blocks from earlier turns only stay valid while the system prompt and tools are unchanged.
@@ -336,7 +336,7 @@ class RunManager(
         if (s.offline && !(p.local && Net.localUrl(p.baseUrl))) return null
         val cap = host.modelInfo(s.backupModel)?.maxOutput?.takeIf { it > 0 }?.toInt() ?: if (ModelCaps.adaptive(s.backupModel)) 128_000 else 8_192
         val server = Providers.serverTools(p)
-        return cfg.copy(provider = p, model = s.backupModel, maxTokens = minOf(s.maxOutput, cap), web = cfg.web && server, code = server, fast = cfg.fast && server)
+        return cfg.copy(provider = p, model = s.backupModel, maxTokens = minOf(s.maxOutput, cap), web = cfg.web, code = server, fast = cfg.fast && server)
     }
 
     private fun sentFeatures(cfg: RunConfig, off: Set<Feature>): Set<Feature> {

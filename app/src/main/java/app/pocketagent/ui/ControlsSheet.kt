@@ -186,7 +186,7 @@ fun ControlsSheet(chat: Chat, onDismiss: () -> Unit) {
             }
 
             SectionLabel("Tools", Modifier.padding(top = 18.dp))
-            SwitchRow("Web search", if (server) "Search the web and open pages." else "Available with Claude models.", chat.web && server, enabled = server) { save(chat.copy(web = it)) }
+            SwitchRow("Web search", "Search the web and open pages.", chat.web) { save(chat.copy(web = it)) }
             SwitchRow("Memory", "Work mode: keep notes that carry over between chats.", chat.memory, enabled = chat.agent) { save(chat.copy(memory = it)) }
             if (server && ModelCaps.fast(chat.model)) SwitchRow("Fast mode", "Much faster output at about twice the price.", chat.fast) { save(chat.copy(fast = it)) }
             SwitchRow("Show the working", "Show the reasoning, searches and other steps behind each reply.", settings?.showWork == true) { v -> scope.launch { g.settingsStore.update { it.copy(showWork = v) } } }

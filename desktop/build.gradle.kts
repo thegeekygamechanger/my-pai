@@ -13,10 +13,10 @@ plugins {
 }
 
 // Keep in step with versionName in app/build.gradle.kts.
-val appVersion = "1.1.1"
+val appVersion = "1.1.2"
 // A later build of the same version. People who already have that version are offered it, and still see the same
 // version number. Keep in step with appRevision in app/build.gradle.kts; back to 0 when the version itself goes up.
-val appRevision = 1
+val appRevision = 0
 
 // Android-only files: each has a counterpart in this module under a different file name, or is not needed here.
 val androidOnly = listOf(
