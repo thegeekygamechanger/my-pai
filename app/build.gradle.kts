@@ -24,9 +24,9 @@ android {
         applicationId = "app.mypai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.1.3"
-        // A later build of the same version: people who already have 1.1.3 are offered it, and the version they see stays
+        versionCode = 11
+        versionName = "1.1.4"
+        // A later build of the same version: people who already have 1.1.4 are offered it, and the version they see stays
         // the same. Keep in step with appRevision in desktop/build.gradle.kts; back to 0 when versionName goes up.
         buildConfigField("int", "REVISION", "0")
         vectorDrawables { useSupportLibrary = true }

@@ -56,6 +56,8 @@ class Tools(
     val log: ActivityLog? = null,
     /** The groups of the app's own tools the person switched off in Settings (see [GROUPS]). */
     private val off: () -> Set<String> = { emptySet() },
+    /** Optional Python interpreter for Work mode on non-Claude services. */
+    val codeRunner: CodeRunner? = null,
 ) {
     private fun switchedOff(name: String): Boolean = off().let { gone -> gone.isNotEmpty() && GROUPS.any { it.id in gone && name in it.tools } }
 
@@ -108,6 +110,9 @@ class Tools(
         ToolSpec(WEB_SEARCH, "Search the web for current or checkable information and return titles, links and short snippets. Use it when the answer depends on recent facts, dates, prices, news or documentation; pair with fetch_page to read a specific result in full.", Risk.READ, listOf("query"), buildJsonObject {
             put("query", prop("string", "What to search for."))
         }),
+        ToolSpec(CodeRunner.TOOL_NAME, "Run Python code (locally on a computer, or in Gemini's cloud sandbox on phones when connected) to perform calculations, analyze data, build charts, or generate/convert files in the workspace. Returns stdout/stderr and any created files.", Risk.WRITE, listOf("code"), buildJsonObject {
+            put("code", prop("string", "Python 3 source code to execute."))
+        }),
         ToolSpec(FETCH, "Open a public web page and return its text. Use it when the person gives a link or asks about something on a specific page. It reads; it cannot log in, click or send forms.", Risk.WRITE, listOf("url"), buildJsonObject {
             put("url", prop("string", "The address of the page, starting with https://"))
         }),
@@ -143,7 +148,12 @@ class Tools(
     fun definitions(eager: Boolean, mediaOnly: Boolean = false, sandbox: Boolean = false, focus: ToolFocus? = null, pages: Boolean = false, web: Boolean = false): JsonArray = buildJsonArray {
         // A plain chat has no task list, memory or editing, but it can still look into the workspace and save a file there when asked to.
         val own = (if (mediaOnly) specs.filter { it.name in CHAT_FILE_TOOLS || it.name == FETCH || it.name == WEB_SEARCH } else specs)
-            .filter { (it.name != FETCH || (pages && !Net.offline)) && (it.name != WEB_SEARCH || (web && !Net.offline)) && !switchedOff(it.name) }
+            .filter {
+                (it.name != FETCH || (pages && !Net.offline)) &&
+                    (it.name != WEB_SEARCH || (web && !Net.offline)) &&
+                    (it.name != CodeRunner.TOOL_NAME || (!sandbox && codeRunner?.available() == true)) &&
+                    !switchedOff(it.name)
+            }
         // In offline mode nothing that reaches the internet is offered: no accounts, no picture services, and only outside tools that are on this device or network.
         val accounts = if (Net.offline) emptyList() else integrations?.specs().orEmpty() + media?.specs().orEmpty().filter { !switchedOff(it.name) }
         val lent = ToolPicker.pick(outside.flatMap { it.specs() }, focus, { origin(it)?.first }, quiet = { mcp?.quiet(it) == true })
@@ -185,6 +195,7 @@ class Tools(
             else -> "Update memory"
         }
         "web_search" -> "Search the web" + (input.str("query")?.let { ": $it" } ?: "")
+        CodeRunner.TOOL_NAME -> "Run Python code"
         "web_fetch" -> "Open " + (input.str("url") ?: "a page")
         "code_execution", "bash_code_execution" -> "Run code"
         "text_editor_code_execution" -> "Edit a file in the sandbox"
@@ -297,6 +308,7 @@ class Tools(
         "search_files" -> workspace.search(need(input, "query"), input.str("path").orEmpty())
         "move_file" -> workspace.rename(need(input, "from"), need(input, "to"))
         WEB_SEARCH -> WebPage.search(need(input, "query"))
+        CodeRunner.TOOL_NAME -> (codeRunner ?: throw ToolError("No code interpreter is available.")).run(need(input, "code"))
         FETCH -> WebPage.read(need(input, "url"))
         "update_tasks" -> {
             val tasks = input.arr("tasks") ?: throw ToolError("tasks must be a list.")
@@ -373,6 +385,7 @@ class Tools(
             Group("time", "Date and time", "Know what day and time it is where you are.", setOf("get_time")),
             Group("clipboard", "Clipboard", "Put text on the clipboard for you to paste.", setOf("copy_to_clipboard")),
             Group("media", "Pictures and videos", "Make a picture or a short video when you ask, with your own key.", setOf(Media.IMAGE, Media.VIDEO)),
+            Group("code", "Run code", "Run Python code in Work mode (local Python on computers, or Gemini cloud sandbox on phones).", setOf(CodeRunner.TOOL_NAME)),
         )
         /** Tools that run at the AI service, not on the device. */
         val SERVER_SIDE = setOf("web_search", "web_fetch", "code_execution", "bash_code_execution", "text_editor_code_execution")

@@ -103,7 +103,8 @@ class Graph(val platform: Platform, val vault: Vault, val settingsStore: Setting
         override fun origin(name: String) = bridge.origin(name)
         override fun run(name: String, input: kotlinx.serialization.json.JsonObject) = bridge.run(name, input)
     }
-    val tools = Tools(workspace, memory, toolHost, integrations, media, mcp, lentTools, app.pocketagent.data.UndoStore(File(filesDir, "undo")), activity) { settings.value?.toolsOff.orEmpty().toSet() }
+    val codeRunner = app.pocketagent.ai.CodeRunner(workspace.root, attach.dir, { name -> vault.read(name) }, platform.isDesktop)
+    val tools = Tools(workspace, memory, toolHost, integrations, media, mcp, lentTools, app.pocketagent.data.UndoStore(File(filesDir, "undo")), activity, { settings.value?.toolsOff.orEmpty().toSet() }, codeRunner)
 
     /** A file to show inside the app, over whatever screen is open: what "Open" on a file leads to. */
     val fileOnScreen = MutableStateFlow<File?>(null)

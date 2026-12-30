@@ -87,7 +87,7 @@ object RequestBuilder {
         // Who made the app and which model is answering: people ask, and the model would otherwise guess at both.
         val made = "My PAI was developed by Harsh Kumar, a senior software engineer. The AI model writing these replies is ${modelCredit(cfg)}. " +
             "If the person asks who made, built, created or developed you or this app, tell them both things: who developed the app, and which AI model and company are behind the answers. Do not bring it up otherwise."
-        val base = BASE_SYSTEM + "\n\n" + made + (if (cfg.code && ModelCaps.adaptive(cfg.model)) "\n\n" + SANDBOX + (if (cfg.agent) "" else " " + CHAT_FILES) else if (!cfg.agent) "\n\n" + CHAT_FILES else "") + "\n\n" + DIRECT + "\n\nToday is " + today.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", java.util.Locale.ENGLISH)) + "."
+        val base = BASE_SYSTEM + "\n\n" + made + (if (cfg.code && ModelCaps.adaptive(cfg.model)) "\n\n" + SANDBOX + (if (cfg.agent) "" else " " + CHAT_FILES) else if (cfg.agent) "\n\nIf you have run_code in your tool list, use it to run Python code for calculations, data analysis, charts and generating or converting files in the workspace folder." else "\n\n" + CHAT_FILES) + "\n\n" + DIRECT + "\n\nToday is " + today.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", java.util.Locale.ENGLISH)) + "."
         return if (extra.isEmpty()) base else "$base\n\nThe person's standing instructions:\n$extra"
     }
 
