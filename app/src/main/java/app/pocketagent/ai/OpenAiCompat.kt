@@ -32,6 +32,18 @@ import kotlin.coroutines.coroutineContext
  * to and from the chat-completions shape on every request, so a chat can even switch service half-way.
  */
 object OpenAiCompat {
+    private val thoughtSigs = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    internal fun rememberSig(callId: String, sig: String?) {
+        if (callId.isBlank() || sig.isNullOrBlank()) return
+        if (thoughtSigs.size > 4000) thoughtSigs.clear()
+        thoughtSigs[callId] = sig
+    }
+
+    private fun isGemini(cfg: RunConfig): Boolean =
+        cfg.provider.id == "gemini" ||
+            cfg.provider.baseUrl.contains("generativelanguage.googleapis.com", ignoreCase = true) ||
+            cfg.model.contains("gemini", ignoreCase = true)
 
     /** The phone's tools as "function" tools. The memory tool, which Claude knows natively, is spelled out here. */
     fun tools(cfg: RunConfig, clientTools: Tools?, focus: ToolFocus? = null): JsonArray = buildJsonArray {
@@ -74,13 +86,14 @@ object OpenAiCompat {
                 if (cfg.provider.id == "openrouter") putJsonObject("reasoning") { put("effort", effort) } else put("reasoning_effort", effort)
             }
         }
+        val gemini = isGemini(cfg)
         putJsonArray("messages") {
             add(buildJsonObject { put("role", "system"); put("content", RequestBuilder.system(cfg)) })
-            for (m in messages) convert(m, loadFile).forEach { add(it) }
+            for (m in messages) convert(m, loadFile, gemini).forEach { add(it) }
         }
     }
 
-    private fun convert(msg: JsonObject, loadFile: (String) -> ByteArray?): List<JsonObject> {
+    private fun convert(msg: JsonObject, loadFile: (String) -> ByteArray?, gemini: Boolean): List<JsonObject> {
         val blocks = msg.arr("content").orEmpty().mapNotNull { it.asObj() }
         if (msg.str("role") == "assistant") {
             val text = blocks.filter { it.str("type") == "text" }.joinToString("\n\n") { it.str("text").orEmpty() }
@@ -91,9 +104,16 @@ object OpenAiCompat {
                 put("content", text)
                 if (calls.isNotEmpty()) putJsonArray("tool_calls") {
                     calls.forEach { c ->
+                        val id = c.str("id").orEmpty()
                         add(buildJsonObject {
-                            put("id", c.str("id").orEmpty()); put("type", "function")
+                            put("id", id); put("type", "function")
                             putJsonObject("function") { put("name", c.str("name").orEmpty()); put("arguments", (c.obj("input") ?: JsonObject(emptyMap())).toString()) }
+                            if (gemini) {
+                                // Gemini 3.x requires echoing thought_signature on functionCall turns (or the documented
+                                // bypass token when replying to older stored messages that predate this fix).
+                                val sig = thoughtSigs[id] ?: "skip_thought_signature_validator"
+                                putJsonObject("extra_content") { putJsonObject("google") { put("thought_signature", sig) } }
+                            }
                         })
                     }
                 }
@@ -142,7 +162,7 @@ object OpenAiCompat {
 
 /** Rebuilds a chat-completions reply from its stream, into the same blocks a Claude reply has. */
 class OpenAiAssembler : LiveReply {
-    private class Call(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder())
+    private class Call(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder(), var thoughtSignature: String = "")
 
     override var id = ""; private set
     override var model = ""; private set
@@ -184,6 +204,7 @@ class OpenAiAssembler : LiveReply {
             val c = el.asObj() ?: return@forEach
             val call = calls.getOrPut((c.long("index") ?: calls.size.toLong()).toInt()) { Call() }
             c.str("id")?.let { if (it.isNotEmpty()) call.id = it }
+            c.obj("extra_content")?.obj("google")?.str("thought_signature")?.let { if (it.isNotEmpty()) call.thoughtSignature = it }
             c.obj("function")?.let { f ->
                 f.str("name")?.let { if (it.isNotEmpty()) call.name = it }
                 f.str("arguments")?.let { call.args.append(it) }
@@ -290,6 +311,7 @@ class OpenAiAssembler : LiveReply {
             if (text.isNotEmpty()) add(buildJsonObject { put("type", "text"); put("text", text.toString()) })
             calls.values.forEachIndexed { i, c ->
                 val callId = c.id.ifEmpty { "call_${id.takeLast(8)}_$i" }
+                if (c.thoughtSignature.isNotEmpty()) OpenAiCompat.rememberSig(callId, c.thoughtSignature)
                 val raw = c.args.toString()
                 val input = if (raw.isBlank()) JsonObject(emptyMap()) else parseObject(raw)
                 if (input == null) invalid[callId] = raw

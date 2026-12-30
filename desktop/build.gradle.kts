@@ -13,7 +13,7 @@ plugins {
 }
 
 // Keep in step with versionName in app/build.gradle.kts.
-val appVersion = "1.1.2"
+val appVersion = "1.1.3"
 // A later build of the same version. People who already have that version are offered it, and still see the same
 // version number. Keep in step with appRevision in app/build.gradle.kts; back to 0 when the version itself goes up.
 val appRevision = 0
